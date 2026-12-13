@@ -1,0 +1,281 @@
+import pygame
+import sys
+import random
+
+# --- Инициализация Pygame ---
+pygame.init()
+
+# --- Константы ---
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+FPS = 60
+
+# Цвета (R, G, B)
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+RED = (255, 50, 50)      # Враги
+BLUE = (50, 50, 255)     # Игрок
+GREEN = (50, 255, 50)    # Сферы (частицы времени)
+GRAY = (100, 100, 100)   # Платформы
+BG_COLOR_1 = (20, 20, 40) # Фон фаза 1
+BG_COLOR_2 = (40, 20, 20) # Фон фаза 2 (сдвиг времени)
+
+# --- Настройка экрана ---
+screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+pygame.display.set_caption("Хроно-Сборщик")
+clock = pygame.time.Clock()
+
+# --- Классы ---
+
+class Player(pygame.sprite.Sprite):
+    def __init__(self):
+        super().__init__()
+        self.image = pygame.Surface((30, 30))
+        self.image.fill(BLUE)
+        self.rect = self.image.get_rect()
+        self.rect.x = 50
+        self.rect.y = SCREEN_HEIGHT - 150
+        
+        # Физика
+        self.speed_x = 0
+        self.speed_y = 0
+        self.jump_power = -12
+        self.gravity = 0.6
+        self.on_ground = False
+
+    def update(self, platforms):
+        # Управление (будет задаваться извне через keys, но здесь обработка движения)
+        self.rect.x += self.speed_x
+        
+        # Гравитация
+        self.speed_y += self.gravity
+        self.rect.y += self.speed_y
+        
+        self.on_ground = False
+        
+        # Коллизия с платформами
+        for platform in platforms:
+            if self.rect.colliderect(platform.rect):
+                # Если падаем вниз и касаемся платформы сверху
+                if self.speed_y > 0 and self.rect.bottom <= platform.rect.bottom:
+                    self.rect.bottom = platform.rect.top
+                    self.speed_y = 0
+                    self.on_ground = True
+
+        # Границы экрана
+        if self.rect.left < 0: self.rect.left = 0
+        if self.rect.right > SCREEN_WIDTH: self.rect.right = SCREEN_WIDTH
+        if self.rect.bottom > SCREEN_HEIGHT: 
+            # Упал в пропасть -> рестарт уровня
+            return "dead"
+        return "alive"
+
+    def jump(self):
+        if self.on_ground:
+            self.speed_y = self.jump_power
+
+class Platform(pygame.sprite.Sprite):
+    def __init__(self, x, y, w, h):
+        super().__init__()
+        self.image = pygame.Surface((w, h))
+        self.image.fill(GRAY)
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+
+class Coin(pygame.sprite.Sprite):
+    def __init__(self, x, y):
+        super().__init__()
+        self.image = pygame.Surface((15, 15))
+        self.image.fill(GREEN)
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+
+class Enemy(pygame.sprite.Sprite):
+    def __init__(self, x, y, distance):
+        super().__init__()
+        self.image = pygame.Surface((25, 25))
+        self.image.fill(RED)
+        self.rect = self.image.get_rect()
+        self.rect.x = x
+        self.rect.y = y
+        self.start_x = x
+        self.distance = distance
+        self.speed = 2
+        self.direction = 1
+
+    def update(self):
+        self.rect.x += self.speed * self.direction
+        if self.rect.x > self.start_x + self.distance or self.rect.x < self.start_x:
+            self.direction *= -1
+
+# --- Основные функции ---
+
+def create_level(phase):
+    """Создает уровень в зависимости от фазы времени"""
+    platforms = pygame.sprite.Group()
+    coins = pygame.sprite.Group()
+    enemies = pygame.sprite.Group()
+    
+    # Пол всегда есть
+    floor = Platform(0, SCREEN_HEIGHT - 40, SCREEN_WIDTH, 40)
+    platforms.add(floor)
+    
+    if phase == 1:
+        # Фаза 1: Простые платформы
+        platforms.add(Platform(200, 450, 100, 20))
+        platforms.add(Platform(400, 350, 100, 20))
+        platforms.add(Platform(600, 250, 100, 20))
+        
+        coins.add(Coin(230, 410))
+        coins.add(Coin(430, 310))
+        coins.add(Coin(630, 210))
+        
+        enemies.add(Enemy(300, SCREEN_HEIGHT - 65, 100))
+        
+    else: # Phase 2
+        # Фаза 2: Платформы меняются!
+        platforms.add(Platform(100, 400, 80, 20))
+        platforms.add(Platform(300, 300, 80, 20))
+        platforms.add(Platform(500, 200, 80, 20))
+        platforms.add(Platform(700, 400, 80, 20)) # Новая платформа
+        
+        coins.add(Coin(120, 360))
+        coins.add(Coin(320, 260))
+        coins.add(Coin(520, 160))
+        coins.add(Coin(720, 360)) # Новая монета
+        
+        enemies.add(Enemy(200, 375, 150)) # Враг на новой высоте
+        enemies.add(Enemy(600, SCREEN_HEIGHT - 65, 150))
+
+    return platforms, coins, enemies
+
+def main():
+    running = True
+    game_over = False
+    win = False
+    
+    # Игровые переменные
+    phase = 1
+    phase_timer = 0
+    PHASE_DURATION = 600 # Кадров (примерно 10 секунд при 60 FPS)
+    
+    score = 0
+    total_coins_in_phase = 3 # Сколько монет нужно собрать для победы в демо-версии
+    
+    player = Player()
+    all_sprites = pygame.sprite.Group()
+    all_sprites.add(player)
+    
+    platforms, coins, enemies = create_level(phase)
+    all_sprites.add(platforms)
+    all_sprites.add(coins)
+    all_sprites.add(enemies)
+    
+    font = pygame.font.SysFont("Arial", 24)
+
+    while running:
+        # 1. Обработка событий
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_SPACE:
+                    player.jump()
+                if event.key == pygame.K_r and (game_over or win):
+                    # Рестарт игры
+                    main()
+                    return
+
+        if not game_over and not win:
+            # 2. Логика игры
+            
+            # Управление движением
+            keys = pygame.key.get_pressed()
+            player.speed_x = 0
+            if keys[pygame.K_LEFT] or keys[pygame.K_a]:
+                player.speed_x = -5
+            if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+                player.speed_x = 5
+
+            # Обновление игрока
+            status = player.update(platforms)
+            if status == "dead":
+                game_over = True
+            
+            # Обновление врагов
+            enemies.update()
+            
+            # Проверка столкновения с врагами
+            if pygame.sprite.spritecollide(player, enemies, False):
+                game_over = True
+
+            # Сбор монет
+            collected_coins = pygame.sprite.spritecollide(player, coins, True)
+            score += len(collected_coins)
+            
+            # Таймер фазы
+            phase_timer += 1
+            if phase_timer >= PHASE_DURATION:
+                phase_timer = 0
+                phase = 2 if phase == 1 else 1 # Переключение 1 <-> 2
+                
+                # Пересоздаем уровень для новой фазы
+                # Сохраняем позицию игрока, но сбрасываем скорость, чтобы не улететь
+                old_x, old_y = player.rect.x, player.rect.y
+                player = Player() # Новый игрок (сброс скорости)
+                player.rect.x = old_x
+                player.rect.y = old_y
+                
+                # Очищаем старые группы и создаем новые
+                platforms.empty()
+                coins.empty()
+                enemies.empty()
+                
+                new_platforms, new_coins, new_enemies = create_level(phase)
+                platforms.add(new_platforms)
+                coins.add(new_coins)
+                enemies.add(new_enemies)
+                
+                # Добавляем игрока обратно в спрайты, если нужно (тут мы рисуем отдельно)
+                
+            # Условие победы (собрал все монеты текущей фазы)
+            if len(coins) == 0:
+                win = True
+
+        # 3. Отрисовка
+        # Фон зависит от фазы
+        bg_color = BG_COLOR_1 if phase == 1 else BG_COLOR_2
+        screen.fill(bg_color)
+        
+        # Рисуем платформы, монеты, врагов
+        platforms.draw(screen)
+        coins.draw(screen)
+        enemies.draw(screen)
+        
+        # Рисуем игрока
+        screen.blit(player.image, player.rect)
+        
+        # Интерфейс
+        text_score = font.render(f"Собрано: {score}", True, WHITE)
+        text_phase = font.render(f"Фаза времени: {phase}", True, WHITE)
+        screen.blit(text_score, (10, 10))
+        screen.blit(text_phase, (10, 40))
+        
+        if game_over:
+            over_text = font.render("ИГРА ОКОНЧЕНА! Нажми R для рестарта", True, RED)
+            screen.blit(over_text, (SCREEN_WIDTH//2 - 200, SCREEN_HEIGHT//2))
+            
+        if win:
+            win_text = font.render("ПОБЕДА! Все частицы собраны!", True, GREEN)
+            screen.blit(win_text, (SCREEN_WIDTH//2 - 150, SCREEN_HEIGHT//2))
+
+        pygame.display.flip()
+        clock.tick(FPS)
+
+    pygame.quit()
+    sys.exit()
+
+if __name__ == "__main__":
+    main()
